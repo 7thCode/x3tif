@@ -620,6 +620,63 @@ fn component(img: &Image, which: usize) -> Vec<f32> {
         .collect()
 }
 
+fn shift_correlation(
+    a: &[f32],
+    b: &[f32],
+    width: usize,
+    origin: (usize, usize),
+    size: usize,
+    margin: usize,
+    shift: (isize, isize),
+) -> f64 {
+    let (x0, y0) = origin;
+    let (dx, dy) = shift;
+    let (mut aa, mut bb, mut s) = (0f64, 0f64, 0f64);
+    for y in y0 + margin..y0 + size - margin {
+        let by = (y as isize + dy) as usize;
+        for x in x0 + margin..x0 + size - margin {
+            let av = a[y * width + x] as f64;
+            let bv = b[by * width + (x as isize + dx) as usize] as f64;
+            aa += av * av;
+            bb += bv * bv;
+            s += av * bv;
+        }
+    }
+    (s / (aa * bb).sqrt().max(1e-12)).clamp(-1.0, 1.0)
+}
+
+fn band_residual_squared(band_residuals: &[f64]) -> f64 {
+    band_residuals.iter().sum::<f64>().powi(2)
+}
+
+fn correlation_peak(correlation: &[[f64; 7]; 7]) -> (f64, usize, usize) {
+    let center = 3;
+    if correlation[center][center] >= 1.0 - 1e-12 {
+        return (correlation[center][center], center, center);
+    }
+    let (mut best, mut bx, mut by) = (f64::MIN, 0usize, 0usize);
+    for (iy, row) in correlation.iter().enumerate() {
+        for (ix, &value) in row.iter().enumerate() {
+            if value > best {
+                (best, bx, by) = (value, ix, iy);
+            }
+        }
+    }
+    (best, bx, by)
+}
+
+fn subpixel_offset(minus: f64, center: f64, plus: f64, peak: f64) -> f64 {
+    if peak >= 1.0 - 1e-12 {
+        return 0.0;
+    }
+    let d = minus - 2.0 * center + plus;
+    if d.abs() < 1e-12 {
+        0.0
+    } else {
+        (minus - plus) / (2.0 * d)
+    }
+}
+
 /// 位置ずれの測定。高域(元 − σ2.8 のぼかし)の正規化相互相関で、画像内 3x3 か所・R/G/B/輝度ごとに
 /// candidate の像が reference よりどれだけ右下へずれているかを ±3 画素・サブピクセルで求める。
 fn shift_report(reference: &Image, cand: &Image) {
@@ -657,50 +714,20 @@ fn shift_report(reference: &Image, cand: &Image) {
         for (name, (a, b)) in names.iter().zip(rp.iter().zip(&cp)) {
             // 相関 c[dy][dx](dx, dy は -3..=3)。
             let mut c = [[0f64; 7]; 7];
-            let (mut aa, mut bb) = (0f64, 0f64);
-            for y in y0..y0 + T {
-                for x in x0..x0 + T {
-                    aa += (a[y * w + x] as f64).powi(2);
-                    bb += (b[y * w + x] as f64).powi(2);
-                }
-            }
             for (iy, row) in c.iter_mut().enumerate() {
                 for (ix, v) in row.iter_mut().enumerate() {
                     let (dx, dy) = (ix as isize - M, iy as isize - M);
-                    let mut s = 0f64;
-                    for y in y0 + M as usize..y0 + T - M as usize {
-                        let by = (y as isize + dy) as usize;
-                        for x in x0 + M as usize..x0 + T - M as usize {
-                            s +=
-                                a[y * w + x] as f64 * b[by * w + (x as isize + dx) as usize] as f64;
-                        }
-                    }
-                    *v = s / (aa * bb).sqrt().max(1e-12);
+                    *v = shift_correlation(a, b, w, (x0, y0), T, M as usize, (dx, dy));
                 }
             }
-            let (mut best, mut bx, mut by) = (f64::MIN, 0usize, 0usize);
-            for (iy, row) in c.iter().enumerate() {
-                for (ix, &v) in row.iter().enumerate() {
-                    if v > best {
-                        (best, bx, by) = (v, ix, iy);
-                    }
-                }
-            }
-            let sub = |m: f64, z: f64, p: f64| {
-                let d = m - 2.0 * z + p;
-                if d.abs() < 1e-12 {
-                    0.0
-                } else {
-                    (m - p) / (2.0 * d)
-                }
-            };
+            let (best, bx, by) = correlation_peak(&c);
             let fxs = if (1..6).contains(&bx) {
-                sub(c[by][bx - 1], c[by][bx], c[by][bx + 1])
+                subpixel_offset(c[by][bx - 1], c[by][bx], c[by][bx + 1], best)
             } else {
                 0.0
             };
             let fys = if (1..6).contains(&by) {
-                sub(c[by - 1][bx], c[by][bx], c[by + 1][bx])
+                subpixel_offset(c[by - 1][bx], c[by][bx], c[by + 1][bx], best)
             } else {
                 0.0
             };
@@ -717,6 +744,7 @@ fn shift_report(reference: &Image, cand: &Image) {
 
 /// 帯域解析。輝度・R−G・B−G を差分ガウスの 4 帯域(σ0.7 / 1.4 / 2.8 / 5.6 の差)に分け、
 /// reference の輝度(σ5.6 のぼかし)で 3 つの明るさに分けて、振幅・相関・最小二乗ゲインを出す。
+/// 帯域は直交しないため、総 RMSE は各帯域の二乗和ではなく、画素ごとに符号付き残差を合算してから二乗する。
 /// ゲインは「reference ≈ ゲイン × candidate」の係数で、1 でなければその帯域の強さが違う。
 /// 「ゲイン後」は帯域・明るさごとにゲインを掛けたあとの残差で、線形の調整で届く下限を表す。
 fn band_report(reference: &Image, cand: &Image) {
@@ -751,24 +779,28 @@ fn band_report(reference: &Image, cand: &Image) {
         }
         // stats[明るさ][帯域 0..4 が高→低の 4 帯域、4 が低周波の残り]。
         let mut stats = [[S::default(); 5]; 3];
+        let mut actual = 0f64;
         for i in 0..w * h {
             let k = class[i] as usize;
+            let mut residuals = [0f64; 5];
             for b in 0..5 {
                 let (r, c) = if b < 4 {
                     (rl[b][i] - rl[b + 1][i], cl[b][i] - cl[b + 1][i])
                 } else {
                     (rl[4][i], cl[4][i])
                 };
+                residuals[b] = r as f64 - c as f64;
                 let s = &mut stats[k][b];
                 s.n += 1.0;
                 s.rr += (r as f64).powi(2);
                 s.cc += (c as f64).powi(2);
                 s.rc += r as f64 * c as f64;
             }
+            actual += band_residual_squared(&residuals);
         }
         println!("\n[{name}]  帯域(σ)  明るさ    割合  ref の RMS  cand の RMS   相関   ゲイン");
         let total: f64 = stats.iter().map(|s| s[0].n).sum();
-        let (mut actual, mut linear) = (0f64, 0f64);
+        let mut linear = 0f64;
         for b in 0..5 {
             let label = match b {
                 0 => "0〜0.7 ".to_string(),
@@ -780,7 +812,6 @@ fn band_report(reference: &Image, cand: &Image) {
                 if s.n < 1.0 {
                     continue;
                 }
-                actual += s.rr + s.cc - 2.0 * s.rc;
                 // 低周波(b == 4)にはゲインを掛けず、現状の差のまま足す。
                 linear += if b < 4 {
                     (s.rr - s.rc * s.rc / s.cc.max(1e-12)).max(0.0)
@@ -804,6 +835,48 @@ fn band_report(reference: &Image, cand: &Image) {
             (actual / total).sqrt(),
             (linear / total).sqrt()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{band_residual_squared, correlation_peak, shift_correlation, subpixel_offset};
+
+    #[test]
+    fn shift_correlation_identical_samples_returns_one() {
+        let samples: Vec<f32> = (0..10)
+            .flat_map(|y| (0..10).map(move |x| (x * 31 + y * 17 + x * y * 7) as f32))
+            .collect();
+        let mut correlations = [[0f64; 7]; 7];
+        for dy in -3..=3 {
+            for dx in -3..=3 {
+                let correlation =
+                    shift_correlation(&samples, &samples, 10, (0, 0), 10, 3, (dx, dy));
+                correlations[(dy + 3) as usize][(dx + 3) as usize] = correlation;
+            }
+        }
+        let (best, bx, by) = correlation_peak(&correlations);
+
+        assert_eq!((bx, by), (3, 3));
+        assert!((best - 1.0).abs() < 1e-12);
+        assert_eq!(subpixel_offset(0.9, best, 0.8, best), 0.0);
+    }
+
+    #[test]
+    fn band_residual_squared_includes_cross_terms() {
+        let band_errors = [[3.0, -4.0, 2.0], [4.0, -1.0, -3.0]];
+        let band_sum_sq: f64 = band_errors
+            .iter()
+            .map(|errors| band_residual_squared(errors))
+            .sum();
+        let direct_sum_sq: f64 = [1.0_f64, 0.0].iter().map(|error| error * error).sum();
+
+        assert_eq!(band_sum_sq, direct_sum_sq);
+    }
+
+    #[test]
+    fn subpixel_offset_perfect_correlation_returns_zero() {
+        assert_eq!(subpixel_offset(0.9, 1.0, 0.8, 1.0), 0.0);
     }
 }
 
