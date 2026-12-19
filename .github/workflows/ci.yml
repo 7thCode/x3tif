@@ -8,7 +8,7 @@ on:
 jobs:
   ci:
     # 本体は 7thCode/actions-templates の rust-ci.yml(fmt / clippy / test)。ここは呼ぶだけ。
-    uses: 7thCode/actions-templates/.github/workflows/rust-ci.yml@feat/rust-ci
+    uses: 7thCode/actions-templates/.github/workflows/rust-ci.yml@main
     with:
       # Tauri クレート(src-tauri)のビルドに必要な Linux の依存
       apt_packages: build-essential libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
