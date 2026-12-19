@@ -1023,12 +1023,12 @@ fn color_temp_blue_scale(camf: &Camf) -> f64 {
 fn color_temp_calibration(camf: &Camf) -> Option<(f64, [f64; 3], [f64; 9])> {
     let kelvin = camf.number("ColorTempValue")?;
     let table = camf.matrix("ColorTempTableInfo")?;
-    let rows: Vec<&[f64]> = table.chunks_exact(12).collect();
+    let rows = table.as_chunks::<12>().0;
     let (first, last) = (rows.first()?, rows.last()?);
     let row: [f64; 12] = if kelvin <= first[0] {
-        (*first).try_into().ok()?
+        *first
     } else if kelvin >= last[0] {
-        (*last).try_into().ok()?
+        *last
     } else {
         let i = rows.windows(2).position(|w| kelvin <= w[1][0])?;
         let (a, b) = (rows[i], rows[i + 1]);
@@ -1243,7 +1243,7 @@ impl Developer {
     /// Converts one row of interleaved raw RGB (sensor units) in place. The pixels have no
     /// position, so position-dependent corrections are not applied.
     pub fn apply(&self, row: &mut [u16]) {
-        for px in row.chunks_exact_mut(3) {
+        for px in row.as_chunks_mut::<3>().0 {
             self.apply_pixel(px, [1.0; 3]);
         }
     }
@@ -1255,12 +1255,12 @@ impl Developer {
             return self.apply(row);
         };
         let line = shading.line(y);
-        for (i, px) in row.chunks_exact_mut(3).enumerate() {
+        for (i, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             self.apply_pixel(px, shading.at(&line, x_of(i)));
         }
     }
 
-    fn apply_pixel(&self, px: &mut [u16], shade: [f64; 3]) {
+    fn apply_pixel(&self, px: &mut [u16; 3], shade: [f64; 3]) {
         {
             let raw: [f64; 3] = std::array::from_fn(|c| {
                 ((px[c] as f64 - self.black[c]) / (self.white[c] - self.black[c])).max(0.0)
@@ -1563,7 +1563,7 @@ pub fn jpeg_median_rgb(jpeg: &[u8]) -> Option<[f64; 3]> {
     let info = dec.info()?;
     let mut chans: [Vec<u8>; 3] = match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => {
-            std::array::from_fn(|c| pixels.chunks_exact(3).map(|p| p[c]).collect())
+            std::array::from_fn(|c| pixels.as_chunks::<3>().0.iter().map(|p| p[c]).collect())
         }
         jpeg_decoder::PixelFormat::L8 => std::array::from_fn(|_| pixels.clone()),
         _ => return None,

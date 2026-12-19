@@ -124,15 +124,11 @@ impl Loaded {
             sum.fill(0);
             for sy in 0..SUBSAMPLES {
                 let src_y = y + pos(oy * SUBSAMPLES + sy, height, out_h);
-                for (i, px) in line.chunks_exact_mut(3).enumerate() {
-                    px.copy_from_slice(&develop::sample_rgb(
-                        &self.raw,
-                        x + pos(i, width, out_w),
-                        src_y,
-                    ));
+                for (i, px) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    *px = develop::sample_rgb(&self.raw, x + pos(i, width, out_w), src_y);
                 }
                 developer.apply_at(&mut line, src_y, |i| x + pos(i, width, out_w));
-                for (i, px) in line.chunks_exact(3).enumerate() {
+                for (i, px) in line.as_chunks::<3>().0.iter().enumerate() {
                     for c in 0..3 {
                         sum[(i / SUBSAMPLES) * 3 + c] += px[c] as u32;
                     }
