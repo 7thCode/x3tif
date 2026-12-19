@@ -188,7 +188,7 @@ pub fn x3f_to_tiff_with_progress<W: Write>(
             let mut develop_row = |y: usize, row: &mut [u16]| {
                 let y = y + area.y;
                 let (y0, y1, wy) = ys[y];
-                for (i, px) in row.chunks_exact_mut(3).enumerate() {
+                for (i, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                     let x = i + area.x;
                     let (x0, x1, wx) = xs[x];
                     // Bilinear with quarter-pixel weights.
