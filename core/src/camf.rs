@@ -110,9 +110,11 @@ pub(crate) fn decode(kind: u32, params: [u32; 4], body: &[u8]) -> Result<Camf> {
     }
     let table = body.get(..TABLE_BYTES).ok_or(Error::Truncated)?;
     let pairs = table
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .take_while(|p| p[0] != 0)
-        .map(|p| (p[0], p[1]));
+        .map(|&[a, b]| (a, b));
     let tree = HuffTree::from_pairs(pairs)?;
     let stream = body.get(STREAM_OFFSET..).ok_or(Error::Truncated)?;
     let size = decoded_size as usize;
