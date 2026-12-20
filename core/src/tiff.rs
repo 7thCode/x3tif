@@ -542,7 +542,7 @@ mod tests {
             let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&out[off..off + len]).unwrap();
             for line in raw.chunks_exact(w * 6) {
                 let mut prev = [0u16; 3];
-                for (x, px) in line.chunks_exact(6).enumerate() {
+                for (x, px) in line.as_chunks::<6>().0.iter().enumerate() {
                     for c in 0..3 {
                         let d = u16::from_le_bytes([px[c * 2], px[c * 2 + 1]]);
                         let v = if x == 0 { d } else { d.wrapping_add(prev[c]) };

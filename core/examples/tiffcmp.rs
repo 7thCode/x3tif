@@ -216,12 +216,14 @@ fn load<'a>(t: &Tiff<'a>) -> Res<Image> {
         return Err("画素データが足りません".into());
     }
     let mut px: Vec<u16> = bytes[..total * 2]
-        .chunks_exact(2)
-        .map(|c| {
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| {
             if t.le {
-                u16::from_le_bytes([c[0], c[1]])
+                u16::from_le_bytes(c)
             } else {
-                u16::from_be_bytes([c[0], c[1]])
+                u16::from_be_bytes(c)
             }
         })
         .collect();
@@ -329,7 +331,7 @@ fn srgb_to_adobe(px: &mut [u16]) {
             }
         })
         .collect();
-    for p in px.chunks_exact_mut(3) {
+    for p in px.as_chunks_mut::<3>().0 {
         let l = [0, 1, 2].map(|c| decode[p[c] as usize]);
         for c in 0..3 {
             let v = (m[c][0] * l[0] + m[c][1] * l[1] + m[c][2] * l[2]).clamp(0.0, 1.0);
@@ -417,7 +419,7 @@ fn block_means(img: &Image, block: usize) -> (usize, usize, Vec<f64>) {
         for y in by * block..(by + 1) * block {
             let row = &img.px[y * img.width * 3..(y + 1) * img.width * 3];
             for bx in 0..bw {
-                for p in row[bx * block * 3..(bx + 1) * block * 3].chunks_exact(3) {
+                for p in row[bx * block * 3..(bx + 1) * block * 3].as_chunks::<3>().0 {
                     for c in 0..3 {
                         out[(by * bw + bx) * 3 + c] += p[c] as f64;
                     }
@@ -606,7 +608,9 @@ fn gauss_blur(src: &[f32], w: usize, h: usize, sigma: f64) -> Vec<f32> {
 /// 画像の 1 成分を /255 の単位で取り出す。0: 輝度 (R+G+B)/3、1: R−G、2: B−G、3/4/5: R/G/B。
 fn component(img: &Image, which: usize) -> Vec<f32> {
     img.px
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|p| {
             let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
             let v = match which {
@@ -966,8 +970,10 @@ fn run(args: &[String]) -> Res<()> {
     let mut levels = vec![[(0f64, 0u64); 3]; 8];
     for (i, (r, c)) in reference
         .px
-        .chunks_exact(3)
-        .zip(cand.px.chunks_exact(3))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(cand.px.as_chunks::<3>().0)
         .enumerate()
     {
         let (x, y) = (i % reference.width, i / reference.width);
